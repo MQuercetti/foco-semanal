@@ -3302,6 +3302,12 @@ var L = (function () {
   document.addEventListener('fullscreenchange', function () { if (state && state.active && !ui.peek) renderLock(); });
   window.addEventListener('resize', moveInd);
   if (window.focoDesktop && window.focoDesktop.onLeave) window.focoDesktop.onLeave(noteLeave);
+  /* La compu se suspende o se bloquea: la sesión de estudio queda en pausa y no cuenta ese tiempo */
+  if (window.focoDesktop && window.focoDesktop.onSystemPause) window.focoDesktop.onSystemPause(function () {
+    var a = state && state.active;
+    if (!a || a.pausedAt) return;
+    a.pausedAt = Date.now(); touch(); tick(); if (!$('#lock').hidden) renderLockMain(); else render();
+  });
   /* Si llegó un cambio remoto mientras escribías, se muestra recién cuando soltás el campo (con demora para no perder un clic) */
   document.addEventListener('focusout', function () {
     if (!pendingRender) return;

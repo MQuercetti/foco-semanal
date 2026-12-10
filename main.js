@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell, protocol, net, session, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, shell, protocol, net, session, ipcMain, screen, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -26,6 +26,7 @@ let win = null;
 let tray = null;
 let locked = false;
 let quitting = false;
+let ending = false; // el sistema se apaga, reinicia o cierra la sesión de Windows
 let updateReady = false;
 const startHidden = process.argv.includes('--hidden');
 
@@ -37,6 +38,16 @@ function applyAutostart(on) {
   if (!app.isPackaged || process.platform !== 'win32') return;
   try { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }); } catch (e) { /* sin permiso */ }
 }
+/* Si Windows se apaga, reinicia o cierra sesión, la app se cierra del todo: ni el modo estudio ni la bandeja la retienen. */
+function endSession() {
+  if (ending) return;
+  ending = true; quitting = true; locked = false;
+  try { if (win && !win.isDestroyed()) { win.setKiosk(false); win.setAlwaysOnTop(false); } } catch (e) { /* ventana cerrada */ }
+  try { app.quit(); } catch (e) { /* ya cerrando */ }
+  setTimeout(() => { try { app.exit(0); } catch (e) { /* nada */ } }, 2000);
+}
+/* Al suspender la compu o bloquear la pantalla, la sesión de estudio queda en pausa para no contar ese tiempo. */
+function pauseForSystem() { if (win && !win.isDestroyed()) win.webContents.send('foco-sys-pause'); }
 function showWin() {
   if (!win || win.isDestroyed()) { createWindow(); return; }
   if (win.isMinimized()) win.restore();
@@ -55,7 +66,7 @@ function createTray() {
   try {
     const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 16, height: 16 });
     tray = new Tray(img);
-    tray.setToolTip('Foco Semanal');
+    tray.setToolTip('Foco Semanal · abierto en segundo plano');
     tray.on('click', showWin);
     buildTray();
   } catch (e) { tray = null; }
@@ -122,16 +133,14 @@ function createWindow() {
   win.on('maximize', sendMax); win.on('unmaximize', sendMax);
   win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!isInternal(url)) { e.preventDefault(); openExternal(url); } });
+  win.on('session-end', endSession);
   win.on('close', (e) => {
+    if (ending) return;
     if (locked) { e.preventDefault(); return; }
     if (quitting || !tray) return;
     e.preventDefault();
     win.hide();
-    const p = loadPrefs();
-    if (!p.hintShown) {
-      p.hintShown = true; savePrefs(p);
-      try { tray.displayBalloon({ title: 'Foco Semanal sigue activo', content: 'Te seguirá avisando de tus bloques. Para cerrarlo del todo, usá Salir en el ícono de la bandeja.' }); } catch (x) { /* sin globo */ }
-    }
+    try { tray.displayBalloon({ title: 'Foco Semanal sigue abierto en segundo plano', content: 'Te seguirá avisando de tus bloques. Para cerrarlo del todo, usá Salir en el ícono de la bandeja (junto al reloj).' }); } catch (x) { /* sin globo */ }
   });
   win.on('minimize', () => { if (locked && win) win.restore(); });
   win.on('blur', () => {
@@ -184,4 +193,11 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => { quitting = true; locked = false; });
+app.whenReady().then(() => {
+  try {
+    powerMonitor.on('shutdown', endSession);
+    powerMonitor.on('suspend', pauseForSystem);
+    powerMonitor.on('lock-screen', pauseForSystem);
+  } catch (e) { /* sin monitor de energía */ }
+});
 app.on('window-all-closed', () => { app.quit(); });
