@@ -1437,7 +1437,7 @@ var L = (function () {
     if (!mode || mode === 'none') return [date];
     var set = mode === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : mode === 'weekdays' ? [0, 1, 2, 3, 4] : arr(days).map(Number).filter(function (n) { return n >= 0 && n <= 6; });
     if (!set.length) return [date];
-    var start = parseKey(date), end = isKey(until) && until >= date ? parseKey(until) : addDays(start, 27), out = [];
+    var start = parseKey(date), end = isKey(until) && until >= date ? parseKey(until) : addDays(start, 30), out = [];
     for (var d = start, n = 0; d <= end && n < 400; d = addDays(d, 1), n++) {
       if (set.indexOf(wd(d)) >= 0) out.push(key(d));
       if (out.length >= 120) break;
@@ -1479,7 +1479,11 @@ var L = (function () {
     return h > 24 || mi > 59 ? NaN : h * 60 + mi;
   }
   /* Valida lo que propone la IA: devuelve solo operaciones bien formadas */
-  function coerceOps(raw, now) {
+  /* El asistente planifica un solo mes hacia adelante, salvo que la persona pida más tiempo */
+  var LONG_RE = /(\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+(meses|mes|semanas)\b|\b(semestre|cuatrimestre|trimestre|bimestre|a[ñn]o|temporada|verano|invierno)\b|\bhasta\s+(el\s+)?(fin|final|\d|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)|\bm[aá]s\s+(tiempo|largo)|\btodo\s+el\b|\bmeses\b)/i;
+  function wantsLong(text) { return LONG_RE.test(String(text || '')); }
+  function monthLimit(text, now) { return wantsLong(text) ? '' : key(addDays(now || new Date(), 31)); }
+  function coerceOps(raw, now, maxUntil) {
     now = now || new Date();
     var list = Array.isArray(raw) ? raw : isObj(raw) && Array.isArray(raw.ops) ? raw.ops : isObj(raw) && Array.isArray(raw.acciones) ? raw.acciones : [];
     var out = [];
@@ -1493,7 +1497,11 @@ var L = (function () {
         var r = isObj(o.repeat) ? o.repeat : isObj(o.repetir) ? o.repetir : null, item = { op: 'add', title: title, date: date, start: st, dur: du, color: Math.abs(parseInt(o.color, 10) || 0) % 6 };
         if (r) {
           var dl = arr(r.days || r.dias).map(function (x) { return typeof x === 'number' ? x : DAY_WORDS[String(x).toLowerCase().slice(0, 9)]; }).filter(function (x) { return x >= 0 && x <= 6; });
-          if (dl.length) item.repeat = { days: dl, until: isKey(r.until || r.hasta) ? (r.until || r.hasta) : key(addDays(parseKey(date), 27)) };
+          if (dl.length) {
+            var un = isKey(r.until || r.hasta) ? (r.until || r.hasta) : key(addDays(parseKey(date), 30));
+            if (maxUntil && isKey(maxUntil) && un > maxUntil) un = maxUntil >= date ? maxUntil : date;
+            item.repeat = { days: dl, until: un };
+          }
         }
         var rv = o.remind != null ? o.remind : o.aviso != null ? o.aviso : o.avisar;
         if (rv != null) { var rn = remOf(rv); if (rn != null) item.remind = rn; }
@@ -1618,13 +1626,13 @@ var L = (function () {
     return rep;
   }
   /* Separa el texto visible del bloque ```acciones que arma el asistente */
-  function parseOps(text, now) {
+  function parseOps(text, now, maxUntil) {
     var ops = [], visible = String(text || '');
     var re = /```(?:acciones|json)?\s*([\s\S]*?)```/g, m;
     while ((m = re.exec(visible))) {
       var body = m[1].trim();
       if (!/^[\[{]/.test(body)) continue;
-      try { ops = ops.concat(coerceOps(JSON.parse(body), now)); } catch (e) { /* bloque incompleto */ }
+      try { ops = ops.concat(coerceOps(JSON.parse(body), now, maxUntil)); } catch (e) { /* bloque incompleto */ }
     }
     visible = visible.replace(/```(?:acciones|json)?\s*[\s\S]*?```/g, '').replace(/```(?:acciones|json)?[\s\S]*$/, '').trim();
     return { text: visible, ops: ops.slice(0, 80) };
@@ -1655,8 +1663,9 @@ var L = (function () {
     lines.push('Metas: {"op":"target","title":"Análisis Numérico","hours":6} fija o cambia las horas semanales de una materia, y {"op":"target_del","id":"<id>"} la quita. Si hay metas, repartí los bloques para que cada materia llegue a su meta.');
     lines.push('Avisos: agregá "remind":15 (minutos antes; 0 = al empezar) a un add para que la persona reciba una notificación; hacelo solo si la pidió o si es un parcial, una entrega o algo que no puede olvidar. Para un bloque que ya existe: {"op":"remind","id":"<id>","min":30} ("min":null quita el aviso).');
     lines.push('{"op":"move","id":"<id del bloque>","date":"2026-10-21","start":"19:00"}   {"op":"delete","id":"<id>"}   {"op":"note","text":"…","date":"2026-10-20"}');
-    lines.push('TIPO DE BLOQUE (obligatorio en cada add): "kind":"study" solo para estudiar (clases, materias, TPs, repasos, lectura de apuntes). Todo lo demás es "kind":"routine": gimnasio, entrenar, deporte, trabajo, comidas, dormir o siesta, traslados, trámites, médico, salidas, familia, tareas de la casa, ocio. Una rutina NUNCA se agenda como estudio ni cuenta como horas de estudio. Ejemplo: {"op":"add","title":"Gimnasio","kind":"routine","date":"2026-10-20","start":"07:00","dur":75,"color":4,"repeat":{"days":["lun","mié","vie"],"until":"2026-12-18"}}. Para hábitos y rutinas que se repiten, usá siempre repeat con los días y una fecha final razonable (unas 8 semanas si no te dicen otra).');
+    lines.push('TIPO DE BLOQUE (obligatorio en cada add): "kind":"study" solo para estudiar (clases, materias, TPs, repasos, lectura de apuntes). Todo lo demás es "kind":"routine": gimnasio, entrenar, deporte, trabajo, comidas, dormir o siesta, traslados, trámites, médico, salidas, familia, tareas de la casa, ocio. Una rutina NUNCA se agenda como estudio ni cuenta como horas de estudio. Ejemplo: {"op":"add","title":"Gimnasio","kind":"routine","date":"2026-10-20","start":"07:00","dur":75,"color":4,"repeat":{"days":["lun","mié","vie"],"until":"2026-12-18"}}. Para hábitos y rutinas que se repiten, usá siempre repeat con los días y una fecha final.');
     lines.push('Primero ubicá los compromisos fijos (trabajo, cursada, gimnasio, comidas, sueño) como rutinas y recién después repartí el estudio en los huecos que quedan: no pongas estudio en horario de comida ni de sueño, ni pegado a un entrenamiento sin margen, y poné en un color distinto las rutinas para distinguirlas. Si pide algo que no es estudio, no lo cuentes en las horas de estudio ni en las metas.');
+    lines.push('HORIZONTE: planificá siempre un solo mes hacia adelante (hasta unos 30 días desde hoy; el "until" de repeat no debe pasar de ahí). Solo si la persona pide explícitamente más tiempo (por ejemplo "dos meses", "hasta fin de año", "todo el cuatrimestre") extendelo hasta donde pidió. Si hace falta más de un mes, armá el mes y ofrecele extenderlo después.');
     lines.push('Cuando armes una rutina, usá repeat para lo que se repite cada semana, dejá al menos 10 minutos entre bloques de estudio largos, respetá los eventos ocupados y no superpongas bloques. Proponé siempre bloques concretos con día y hora, no consejos generales.');
     lines.push('Usá solo ids de la lista. Si te falta un dato clave para armar la rutina (materias, días libres, horas por día), preguntalo antes de proponer. No inventes bloques que la persona no pidió.');
     var hist = arr(history).slice(-12).map(function (m) { return (m.role === 'user' ? 'Persona: ' : 'Asistente: ') + String(m.text || '').slice(0, 1500); });
@@ -1669,7 +1678,7 @@ var L = (function () {
     START_H: START_H, END_H: END_H, DUR_OPTS: DUR_OPTS, SOUNDS: SOUNDS, DAYS: DAYS, DAYS_LONG: DAYS_LONG, MONTHS: MONTHS,
     pad: pad, key: key, isKey: isKey, parseKey: parseKey, addDays: addDays, mondayOf: mondayOf, weekKeys: weekKeys, hm: hm, parseHM: parseHM,
     fmtDur: fmtDur, stable: stable, clone: clone, uid: uid, nearestDur: nearestDur, normalize: normalize, seed: seed, prune: prune,
-    indexActions: indexActions, guessKind: guessKind, isRoutine: isRoutine, planStrength: planStrength, compass: compass, weekStats: weekStats, parseICS: parseICS, buildCSV: buildCSV,
+    indexActions: indexActions, wantsLong: wantsLong, monthLimit: monthLimit, guessKind: guessKind, isRoutine: isRoutine, planStrength: planStrength, compass: compass, weekStats: weekStats, parseICS: parseICS, buildCSV: buildCSV,
     coercePlan: coercePlan, buildPlanPrompt: buildPlanPrompt, buildCoachPrompt: buildCoachPrompt,
     COLOR_NAMES: COLOR_NAMES, targetsProgress: targetsProgress, streakInfo: streakInfo, weekSummary: weekSummary, buildReviewPrompt: buildReviewPrompt, scheduleReviews: scheduleReviews, EXAM_KINDS: EXAM_KINDS, EXAM_NAMES: EXAM_NAMES, daysUntil: daysUntil, countdownTxt: countdownTxt, upcomingExams: upcomingExams, remTxt: remTxt, remOf: remOf, blockInfo: blockInfo, expandRepeat: expandRepeat, clashAt: clashAt, coerceOps: coerceOps, describeOps: describeOps, applyOps: applyOps, parseOps: parseOps, buildChatPrompt: buildChatPrompt, fmtDay: fmtDay
   };
@@ -2539,7 +2548,7 @@ var L = (function () {
     if (!edit) {
       h += '<label class="field">Repetir<select id="cRep"><option value="none">No se repite</option><option value="daily">Todos los días</option><option value="weekdays">De lunes a viernes</option><option value="days">Los días que elija</option></select></label>' +
         '<div class="fgroup" id="cDaysBox" hidden><div class="daychips" role="group" aria-label="Días">' + DAY_CHIPS.map(function (c, i) { return '<button class="chip-btn" type="button" data-act="rep-day" data-d="' + i + '" aria-pressed="false" aria-label="' + L.DAYS_LONG[i] + '">' + c + '</button>'; }).join('') + '</div></div>' +
-        '<label class="field fgroup" id="cUntilBox" hidden>Hasta el día<input id="cUntil" type="date" value="' + esc(key(addDays(parseKey(d.date), 27))) + '"></label>';
+        '<label class="field fgroup" id="cUntilBox" hidden>Hasta el día<input id="cUntil" type="date" value="' + esc(key(addDays(parseKey(d.date), 30))) + '"></label>';
     }
     return h + '<p class="msg" id="cMsg"></p><p class="warn" id="cWarn"></p>' +
       '<div class="row end"><button class="btn" type="button" data-act="close-overlay">Cancelar</button><button class="btn primary" type="submit" id="cSave">' + (edit ? 'Guardar' : 'Agregar') + '</button></div></form>';
@@ -2933,12 +2942,12 @@ var L = (function () {
       var res = await ai.sample(L.buildChatPrompt(state, hist, now), {
         signal: ctl.signal, cache: false, attachments: allAtts,
         onText: function (u) {
-          bot.text = L.parseOps(u.text, now).text;
+          bot.text = L.parseOps(u.text, now, '').text;
           var el = $('#botTxt');
           if (el) { el.innerHTML = md(bot.text); var lg = $('#chatLog'); if (lg) lg.scrollTop = lg.scrollHeight; }
         }
       });
-      var p = L.parseOps(String(res.text || ''), now);
+      var p = L.parseOps(String(res.text || ''), now, L.monthLimit(text, now));
       bot.text = p.text || (p.ops.length ? 'Te armé esto:' : 'No tengo nada para agregar.');
       if (p.ops.length) { bot.ops = p.ops; bot.status = 'pending'; if (c.auto) chatApplyMsg(bot); }
     } catch (e) {
