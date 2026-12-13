@@ -209,9 +209,11 @@ textarea { width: 100%; resize: vertical; min-height: 120px; line-height: 1.45; 
 .blk:active { transform: scale(0.98); }
 .blk b { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; font-size: 12.5px; }
 .blk span { font-size: 11px; opacity: 0.88; }
-.blk.short b { -webkit-line-clamp: 1; }
-.blk.short { padding-block: 4px; }
-.blk.tiny span { display: none; }
+.blk.short { padding: 3px 7px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; }
+.blk.short b { width: 100%; -webkit-line-clamp: 1; font-size: 11.5px; line-height: 1.15; }
+.blk.short.two b { -webkit-line-clamp: 2; }
+.blk.short span { display: none; }
+.blk.short.wt span { display: block; }
 .blk.done { opacity: 0.5; }
 .blk.rt { background: color-mix(in srgb, var(--gc) 20%, var(--surface)); color: var(--ink); box-shadow: inset 3px 0 0 var(--gc); }
 .rt-tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); margin-left: 6px; vertical-align: middle; }
@@ -2158,7 +2160,7 @@ var L = (function () {
         var info = binfo(b, ix), rc = gridRect(b.start, b.dur);
         if (!rc) return;
         var pop = ui.pop && ui.pop[b.id];
-        h += '<button class="blk' + (L.isRoutine(b) ? ' rt' : '') + (b.done ? ' done' : '') + (rc.height < 50 ? ' short' : '') + (rc.height < 30 ? ' tiny' : '') + (pop ? ' pop' : '') + '" data-block="' + b.id + '" style="top:' + rc.top + 'px;height:' + rc.height + 'px;' + cStyle(info.color) + (pop ? ';--i:' + Math.min(popN++, 8) : '') + '">' +
+        h += '<button class="blk' + (L.isRoutine(b) ? ' rt' : '') + (b.done ? ' done' : '') + (rc.height < 50 ? ' short' : '') + (rc.height >= 28 && rc.height < 40 ? ' two' : '') + (rc.height >= 40 && rc.height < 50 ? ' wt' : '') + (pop ? ' pop' : '') + '" data-block="' + b.id + '" title="' + esc(info.title + ' · ' + hm(b.start) + '–' + hm(b.start + b.dur)) + '" style="top:' + rc.top + 'px;height:' + rc.height + 'px;' + cStyle(info.color) + (pop ? ';--i:' + Math.min(popN++, 8) : '') + '">' +
           '<b>' + (b.done ? '✓ ' : '') + esc(info.title) + '</b><span>' + hm(b.start) + '–' + hm(b.start + b.dur) + '</span></button>';
       });
       if (k === todayK && nowMin >= START_H * 60 && nowMin < END_H * 60) h += '<div class="now" style="top:' + ((nowMin - START_H * 60) / 60 * ROW) + 'px"></div>';
